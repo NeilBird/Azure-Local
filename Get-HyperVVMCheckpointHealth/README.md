@@ -5,7 +5,7 @@
 ## Latest version:
 
 - Module: `AzStackHci.DiagnosticSettings`
-- Updated: 2026-12-03
+- Updated: 2026-12-10
 - Documented release: 0.7.4
 - Published installation example: 0.7.4
 - Function: `Get-AzStackHciVMCheckpointHealth`
@@ -60,7 +60,7 @@ The module is **read-only** with respect to the VMs, disks, checkpoints, cluster
 
 - It **never** creates/deletes/merges checkpoints, migrates, or changes VM/cluster state.
 - The Analytic-channel enable command is **printed only** — never executed.
-- The **only** filesystem writes are diagnostic **artifacts**: per-VM `.txt` reports, event `.csv` files, performance-telemetry JSON, and a conditional `_debug_log_*.txt` for unrecovered failures (with `-OutputPath`); a single self-contained **HTML** fleet report (on by default - in the `-OutputPath` run folder, or the current directory if `-OutputPath` is omitted); and a results **`.zip`** containing the run-folder artifacts (on by default when `-OutputPath` is used). Suppress the HTML/ZIP with `-NoHtml` / `-NoZip`. None of these change the VM, disks, checkpoints, or cluster.
+- The **only** filesystem writes are diagnostic **artifacts**: per-VM `.txt` reports, event `.csv` files, performance-telemetry JSON, and a conditional `_debug_log_*.txt` for unrecovered failures (with `-OutputPath`); a single self-contained **HTML** fleet report (on by default - in the `-OutputPath` run folder, or the current directory if `-OutputPath` is omitted) plus a persistent copy in `C:\ProgramData\AzStackHci.DiagnosticSettings\Reports\VMCheckpointHealth`; and a results **`.zip`** containing the run-folder artifacts (on by default when `-OutputPath` is used). Suppress the HTML/ZIP with `-NoHtml` / `-NoZip`. None of these change the VM, disks, checkpoints, or cluster.
 - It is **diagnostic only** — it does not determine root cause definitively or remediate anything. For **backup / checkpoint-merge or VSS** findings, engage your **third-party backup vendor first** (their product owns the checkpoint lifecycle); **open a Microsoft Support (CSS) case** for a confirmed fork-commit signature, or when the vendor rules out their product. Act on their advice before taking action.
 
 ## Recovery technical reference
@@ -128,19 +128,22 @@ Install-Module -Name AzStackHci.DiagnosticSettings `
     -Scope CurrentUser
 ```
 
-Verify the package and command before running an audit:
+Explicitly import version 0.7.4, then verify the loaded package and command before running an audit. Listing installed versions alone does not ensure the command uses 0.7.4:
 
 ```powershell
-Get-Module -ListAvailable AzStackHci.DiagnosticSettings |
-    Where-Object Version -eq ([version]'0.7.4') |
+Import-Module -Name AzStackHci.DiagnosticSettings -RequiredVersion 0.7.4 -Force
+
+Get-Module AzStackHci.DiagnosticSettings |
     Select-Object Name, Version, Path
 
-Get-Command Get-AzStackHciVMCheckpointHealth -Syntax
+Get-Command Get-AzStackHciVMCheckpointHealth -Module AzStackHci.DiagnosticSettings -Syntax
 ```
 
 The package is published at [AzStackHci.DiagnosticSettings 0.7.4 on PowerShell Gallery](https://www.powershellgallery.com/packages/AzStackHci.DiagnosticSettings/0.7.4).
 
 `-ProcessAllVMs` and `-VMName` are mutually exclusive. Use `-VMName` to audit a subset, with optional `-IncludeDiscoveredVMs` for additional VMs found through high-risk event evidence.
+
+With `-ProcessAllVMs`, optionally set `-MaxFleetVMs` to abort before individual audits if the discovered cluster fleet exceeds the cap. The count is taken before exclusions; the command never silently truncates the fleet. Omitting the parameter leaves the fleet uncapped.
 
 > **Names or objects:** `-VMName` accepts VM **names** *or* VM **objects** (from `Get-VM`), as an array or via the pipeline. VM objects are normalized to their `.Name` inside the command, so `-VMName $VMs`, `-VMName $VMs.Name`, and `Get-VM | ...` all work. Each VM is audited **independently** - one VM not being found (or erroring) does not stop the rest. An input that resolves to no name, or to a string >100 chars (e.g. a mistakenly joined list), is skipped with a warning.
 
@@ -274,6 +277,7 @@ These YAML settings are separate from normal command parameters such as `-StaleH
 |---|---|---|---|
 | `-VMName` | object[] (mandatory in `ByName`) | — | One or more VM **names** or VM **objects** (from `Get-VM`). Accepts an array and pipeline input (aliases `Name`, `VM`). Objects are normalized to `.Name`; names >100 chars are skipped with a warning. Mutually exclusive with `-ProcessAllVMs`. |
 | `-ProcessAllVMs` | switch (mandatory in `AllVMs`) | off | Audit every clustered VM on the local cluster, or on the cluster named by `-Cluster`. Mutually exclusive with `-VMName`; `-ExcludedVMListCsv` still applies. |
+| `-MaxFleetVMs` | int; 1-2147483647 (`AllVMs` only) | no cap | Abort before individual audits if the discovered cluster fleet exceeds this limit. Counts the fleet before exclusions and never silently truncates it. |
 | `-Cluster` | string | — | Optional. Target a cluster **by name** so the module can run from a **management workstation** (RSAT Failover Clustering) instead of on a node — cluster queries use RPC and each owning node is reached in a **single** hop. When omitted, the command targets the **local** cluster and a `Get-Cluster` guard rail requires you to be **on a cluster node** (it fails clearly if not). |
 | `-OutputPath` | string | — | Optional **base folder** for reports. Each run creates a timestamped sub-folder containing per-VM `.txt` transcripts, event `.csv` files, telemetry JSON, and the default HTML report; the ZIP is written beside that folder. If omitted, no run folder, TXT, CSV, telemetry JSON, or ZIP is created, but the default HTML report is still written to the current directory unless `-NoHtml` is supplied. |
 | `-StaleHours` | int | `24` | Age (hours) at/beyond which a checkpoint or differencing disk is flagged `Stale = YES`. If your backup product legitimately keeps checkpoints for longer (e.g. a 48-hour retention window), raise this (e.g. `-StaleHours 48`) so expected long-lived checkpoints are not flagged. |
