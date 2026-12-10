@@ -5,8 +5,9 @@
 ## Latest version:
 
 - Module: `AzStackHci.DiagnosticSettings`
-- Updated: 2026-08-28
-- Version: 0.6.9
+- Updated: 2026-12-10
+- Documented release: 0.7.4
+- Published installation example: 0.7.4
 - Function: `Get-AzStackHciVMCheckpointHealth`
 
 ## TL;DR
@@ -39,10 +40,12 @@ The module is intended for Azure Local / Windows Server administrators / operato
 - [Usage examples](#usage-examples)
 - [Parameters, syntax and helpful information](#parameters-syntax-and-helpful-information)
 - [What it reports](#what-it-reports)
+- [Reading and navigating the report](#reading-and-navigating-the-report)
+- [Hyper-V Replica assessment](#hyper-v-replica-assessment)
 - [Cluster storage housekeeping](#cluster-storage-housekeeping)
 - [Portable HTML report & results bundle](#portable-html-report--results-bundle)
 - [Synthetic example report](#synthetic-example-report)
-- [Output files](#output-files-only-with--outputpath)
+- [Output files](#output-files)
 - [VM states (verdicts)](#vm-states-verdicts)
 - [Enabling the Analytic channel](#enabling-the-analytic-channel-optional-operators-choice)
 - [Return value](#return-value)
@@ -57,7 +60,7 @@ The module is **read-only** with respect to the VMs, disks, checkpoints, cluster
 
 - It **never** creates/deletes/merges checkpoints, migrates, or changes VM/cluster state.
 - The Analytic-channel enable command is **printed only** — never executed.
-- The **only** filesystem writes are diagnostic **artifacts**: per-VM `.txt` reports, event `.csv` files, performance-telemetry JSON, and a conditional `_debug_log_*.txt` for unrecovered failures (with `-OutputPath`); a single self-contained **HTML** fleet report (on by default - in the `-OutputPath` run folder, or the current directory if `-OutputPath` is omitted); and a results **`.zip`** containing the run-folder artifacts (on by default when `-OutputPath` is used). Suppress the HTML/ZIP with `-NoHtml` / `-NoZip`. None of these change the VM, disks, checkpoints, or cluster.
+- The **only** filesystem writes are diagnostic **artifacts**: per-VM `.txt` reports, event `.csv` files, performance-telemetry JSON, and a conditional `_debug_log_*.txt` for unrecovered failures (with `-OutputPath`); a single self-contained **HTML** fleet report (on by default - in the `-OutputPath` run folder, or the current directory if `-OutputPath` is omitted) plus a persistent copy in `C:\ProgramData\AzStackHci.DiagnosticSettings\Reports\VMCheckpointHealth`; and a results **`.zip`** containing the run-folder artifacts (on by default when `-OutputPath` is used). Suppress the HTML/ZIP with `-NoHtml` / `-NoZip`. None of these change the VM, disks, checkpoints, or cluster.
 - It is **diagnostic only** — it does not determine root cause definitively or remediate anything. For **backup / checkpoint-merge or VSS** findings, engage your **third-party backup vendor first** (their product owns the checkpoint lifecycle); **open a Microsoft Support (CSS) case** for a confirmed fork-commit signature, or when the vendor rules out their product. Act on their advice before taking action.
 
 ## Recovery technical reference
@@ -98,7 +101,7 @@ Treat every saved audit artifact as **sensitive operational data**. The `.txt`, 
 
 ### Distribution
 
-The standalone source is no longer distributed from this repository. Install the complete `AzStackHci.DiagnosticSettings` 0.6.9 package from PowerShell Gallery so its manifest, command implementation, private modules, and supporting files remain together. This folder retains the detailed operator documentation, policy example, recovery reference, screenshots, and synthetic report.
+The standalone source is no longer distributed from this repository. Install the complete `AzStackHci.DiagnosticSettings` 0.7.4 package from PowerShell Gallery so its manifest, command implementation, private modules, and supporting files remain together. This folder retains the detailed operator documentation, policy example, recovery reference, screenshots, and synthetic report.
 
 ## How it connects (no double-hop)
 
@@ -120,24 +123,27 @@ Install the published module from PowerShell Gallery in **Windows PowerShell 5.1
 
 ```powershell
 Install-Module -Name AzStackHci.DiagnosticSettings `
-    -RequiredVersion 0.6.9 `
+    -RequiredVersion 0.7.4 `
     -Repository PSGallery `
     -Scope CurrentUser
 ```
 
-Verify the package and command before running an audit:
+Explicitly import version 0.7.4, then verify the loaded package and command before running an audit. Listing installed versions alone does not ensure the command uses 0.7.4:
 
 ```powershell
-Get-Module -ListAvailable AzStackHci.DiagnosticSettings |
-    Where-Object Version -eq ([version]'0.6.9') |
+Import-Module -Name AzStackHci.DiagnosticSettings -RequiredVersion 0.7.4 -Force
+
+Get-Module AzStackHci.DiagnosticSettings |
     Select-Object Name, Version, Path
 
-Get-Command Get-AzStackHciVMCheckpointHealth -Syntax
+Get-Command Get-AzStackHciVMCheckpointHealth -Module AzStackHci.DiagnosticSettings -Syntax
 ```
 
-The package is published at [AzStackHci.DiagnosticSettings 0.6.9 on PowerShell Gallery](https://www.powershellgallery.com/packages/AzStackHci.DiagnosticSettings/0.6.9).
+The package is published at [AzStackHci.DiagnosticSettings 0.7.4 on PowerShell Gallery](https://www.powershellgallery.com/packages/AzStackHci.DiagnosticSettings/0.7.4).
 
 `-ProcessAllVMs` and `-VMName` are mutually exclusive. Use `-VMName` to audit a subset, with optional `-IncludeDiscoveredVMs` for additional VMs found through high-risk event evidence.
+
+With `-ProcessAllVMs`, optionally set `-MaxFleetVMs` to abort before individual audits if the discovered cluster fleet exceeds the cap. The count is taken before exclusions; the command never silently truncates the fleet. Omitting the parameter leaves the fleet uncapped.
 
 > **Names or objects:** `-VMName` accepts VM **names** *or* VM **objects** (from `Get-VM`), as an array or via the pipeline. VM objects are normalized to their `.Name` inside the command, so `-VMName $VMs`, `-VMName $VMs.Name`, and `Get-VM | ...` all work. Each VM is audited **independently** - one VM not being found (or erroring) does not stop the rest. An input that resolves to no name, or to a string >100 chars (e.g. a mistakenly joined list), is skipped with a warning.
 
@@ -271,6 +277,7 @@ These YAML settings are separate from normal command parameters such as `-StaleH
 |---|---|---|---|
 | `-VMName` | object[] (mandatory in `ByName`) | — | One or more VM **names** or VM **objects** (from `Get-VM`). Accepts an array and pipeline input (aliases `Name`, `VM`). Objects are normalized to `.Name`; names >100 chars are skipped with a warning. Mutually exclusive with `-ProcessAllVMs`. |
 | `-ProcessAllVMs` | switch (mandatory in `AllVMs`) | off | Audit every clustered VM on the local cluster, or on the cluster named by `-Cluster`. Mutually exclusive with `-VMName`; `-ExcludedVMListCsv` still applies. |
+| `-MaxFleetVMs` | int; 1-2147483647 (`AllVMs` only) | no cap | Abort before individual audits if the discovered cluster fleet exceeds this limit. Counts the fleet before exclusions and never silently truncates it. |
 | `-Cluster` | string | — | Optional. Target a cluster **by name** so the module can run from a **management workstation** (RSAT Failover Clustering) instead of on a node — cluster queries use RPC and each owning node is reached in a **single** hop. When omitted, the command targets the **local** cluster and a `Get-Cluster` guard rail requires you to be **on a cluster node** (it fails clearly if not). |
 | `-OutputPath` | string | — | Optional **base folder** for reports. Each run creates a timestamped sub-folder containing per-VM `.txt` transcripts, event `.csv` files, telemetry JSON, and the default HTML report; the ZIP is written beside that folder. If omitted, no run folder, TXT, CSV, telemetry JSON, or ZIP is created, but the default HTML report is still written to the current directory unless `-NoHtml` is supplied. |
 | `-StaleHours` | int | `24` | Age (hours) at/beyond which a checkpoint or differencing disk is flagged `Stale = YES`. If your backup product legitimately keeps checkpoints for longer (e.g. a 48-hour retention window), raise this (e.g. `-StaleHours 48`) so expected long-lived checkpoints are not flagged. |
@@ -334,6 +341,39 @@ All displayed absolute timestamps are normalized to **UTC/Zulu** and use a trail
 18. **Active-checkpoint historic look-back + required-channel coverage check** (v0.2.17 / v0.2.18) — the same shared cross-node scan is now **also** run **proactively** for a VM that carries an **active (still-attached) checkpoint whose creation time predates `-EventLookbackHours`**. Because the standard node scan cannot reach back to when such a checkpoint was created, a fork-commit at that moment would otherwise be invisible while the VM keeps running with a dormant, inconsistent chain. A later live migration or restart could expose that inconsistency and roll the disks back to their base disks. If a **confirming fork-commit** event is recovered at the checkpoint's creation time, the still-attached chain is classified **HOLD STATE** with clear "do not migrate/restart until the chain is validated" steps. If **no** event is found and any required Worker/VMMS Admin scope is `Wrapped`, `Disabled`, or `Unavailable` (including a failed query), the VM remains **INVESTIGATE / CANNOT CONFIRM**. Incomplete logs cannot verify that migration or restart is safe. The report identifies the incomplete node/channel scopes; a `Wrapped` scope also shows the **checkpoint created** vs **oldest available event** timestamps. An enabled required Admin channel with zero records is `EnabledEmpty`, which is sufficient coverage and does **not** cause **CANNOT CONFIRM**. This scan is cluster-wide by design (a long-lived checkpoint may have survived migrations across nodes) and cheap (a few narrow windows). The optional VMMS Analytic channel is excluded from this coverage decision.
 19. **VHD Set-aware virtual-disk housekeeping** (v0.2.19) — recursively inventories `.vhds` alongside VHD/VHDX/AVHDX, preserves every VM attached to the same VHD Set, and reports the relationship as a review-only **Shared VHD Set reference**. Ownerless companion AVHDX files in the exact directory of an attached `.vhds` are treated as Hyper-V-managed VHD Set assets rather than orphan or placement anomalies; sibling and nested directories remain subject to normal classification. Attached VHD Sets are labelled explicitly in disk-chain output and never counted as differencing/checkpoint layers.
 
+## Reading and navigating the report
+
+The following report improvements were introduced in **0.7.2** and are included in **0.7.4**. Existing example HTML and screenshots illustrate earlier versions. The installation example above targets the published 0.7.4 package.
+
+- **Verdict and coverage are separate.** Evidence Complete/Incomplete is shown beside each verdict. Incomplete overlaps verdict categories; it is not an additional verdict total. Complete is not a guarantee that migration or remediation is safe.
+- **Find the relevant VMs.** Search by VM or node, then combine verdict, evidence, node and finding-category filters. The matching/total count describes the visible subset; fleet totals and assessments never change. Reset restores all rows. Housekeeping retains its independent filters.
+- **Follow evidence links.** VM summary links open the target card, including on initial load and browser back/forward. Linking to a filtered-out VM clears the fleet filters so its evidence is visible. Each card links back to the summary.
+- **Read terminology in context.** Question-mark controls support hover, keyboard focus, click/tap pinning, Escape and outside-click dismissal. The offline Report terminology glossary covers snapshots versus layers, age/activity, chain/history coverage, event attribution and recovery, Replica/HRL, orphans and configuration version. Safety warnings and missing-evidence messages remain in the report itself.
+- **Open supporting files.** Existing VM TXT, VM-events CSV and node-events CSV files have links; absent files are labelled unavailable. Links in the run folder use relative filenames. Extract the entire ZIP before opening its HTML. A separate ProgramData/custom-location report uses links to the original files, so it is not an independent evidence bundle. Moving or deleting those files can invalidate links; browser policy may also restrict local-file access.
+- **Check collection context.** New results show the VM collection window in UTC (`ReportData.CollectionStartedUtc` / `CollectionCompletedUtc`). Historical results without those fields do not invent timing. Collection is a read-only window, not an atomic snapshot. Typed finding summaries lead into the detailed evidence and driver-specific next checks.
+- **Print scope is explicit.** Printing includes all VMs, including incomplete rows, and opens report details regardless of active fleet filters. The prior screen filters and open/closed state are restored afterwards. Housekeeping filters remain independent; reset those before printing when all housekeeping observations are required. Large fleets can produce many pages. Use the interactive report for investigation and retain the full evidence bundle.
+
+Named snapshots and attached AVHDX layers are different counts: layers do **not** necessarily equal snapshots multiplied by disks. Stale means a configured age comparison, not corruption. Wrapped/unavailable history is not evidence that no failure occurred. Event classification, correlation and recovery determine whether an event drives the verdict; a nearby later success is not automatically confirmed recovery. Disabled Replica is not applicable, not a healthy measurement result. No summary statement rules out escalation when failures or evidence gaps remain unresolved.
+
+## Hyper-V Replica assessment
+
+Introduced in **0.7.2** and retained in **0.7.4**, TXT and HTML say **calculated concern thresholds**, not effective maximums. These are module-defined diagnostic comparisons, not Hyper-V limits, service guarantees or settings applied to either partner. Product Warning/Critical/Unknown remains a concern independently of measurements.
+
+| Signal | Default calculated concern threshold |
+|---|---|
+| Last replication age | `max(60 minutes, FrequencySec x 12 / 60)` |
+| Pending data | `max(1024 x 1MB, average replication bytes x 2)` |
+| Average latency | `max(300 seconds, FrequencySec x 2)` |
+| Missed cycles | Above the fixed count threshold (0), at least 3 misses, and rate above 10%; rate = `100 x missed / (successful + missed)` |
+
+Exceeding only a fixed age/backlog/latency threshold is Advisory. A known positive missed count retains the conservative count-based rule when the successful-count denominator is unavailable; a missing missed count is never a measured zero. The monitoring window describes the statistics interval and does not multiply the age, backlog or latency thresholds.
+
+Only `InitialReplicationInProgress` bypasses the four steady-state comparisons. Raw initial-transfer bytes remain visible as context; comparisons read Not evaluated / Not applied during initial replication. Product health and independent checkpoint, event and storage findings remain active. `Replicating`, `Resynchronizing` and `Suspended` retain threshold behavior. One snapshot cannot establish initial-transfer progress, completion or a stall.
+
+Outside initial replication, missing timestamps/measurements, latency with zero successful cycles and unevaluable missed rates are not passes. Missing values display Unavailable and inapplicable comparisons Not evaluated. Where no concern/advisory takes precedence, measurement status is Partial when some checks are evaluable, NotEvaluated when none are, and Unavailable when no measurement object was collected. Disabled Replica is not applicable.
+
+`ReportData.ReplAssessment` adds `IsInitialReplication`, `NotEvaluatedMetrics` and `UnavailableMetrics`. Check IDs are `LastReplicationAge`, `PendingBytes`, `Latency` and `MissedCount`; missing average-size context uses `AverageReplicationBytes`. Existing numeric fields and `EffectiveMaxAgeMinutes`, `EffectiveMaxPendingBytes`, `EffectiveMaxLatencySeconds` names/types remain compatible. Interpret numeric placeholders alongside availability/applicability; consumers must accept Partial and NotEvaluated. Public parameter defaults are unchanged.
+
 ## Cluster storage housekeeping
 
 The HTML report's **Cluster / storage housekeeping to review** section is a read-only storage-layout audit. Its findings are operational observations, not VM-health verdicts and not instructions to move, merge, rename, or delete files. Confirm every finding with the VM, backup, and storage owners before taking action.
@@ -360,7 +400,7 @@ When sustained cluster-level low-signal events are observed, the Executive Summa
 
 Version 0.2.22 expands the responsive report canvas from 1120 to 1440 pixels, giving the VM-summary Verdict column and every section table more desktop room while retaining contained horizontal scrolling on narrow viewports. The Executive Summary distinguishes all processed result rows from VMs that were fully assessed and incomplete `NOT FOUND` / `ERROR` rows.
 
-By default the run produces a single **self-contained HTML fleet report** (`VMCheckpointAudit-<Cluster>-<yyyy-MM-dd>.html`) — dark-themed, no external assets, safe to email or open on any device with a browser. The header states the cluster, module version, and (from v0.2.14) a run summary line: **`Processed <N> VMs, across <M> cluster nodes, in hh:mm:ss`** — the end-to-end wall-clock time to audit the fleet and render the report. Its summary starts with a full-width **VM(s) audited** card, followed on desktop by one seven-card metric row: **Hold state**, **Investigate**, **OK**, **Incomplete**, **Stale attached AVHDX layers**, **Stale snapshots**, and **Orphaned .avhdx** (the last card sits at the far right). The grid responsively reduces to four, two, then one column on narrower screens. The report also contains: a **Recommended next steps** list (see below); a **VM summary table** with a **VM Source** column (Input vs auto-**Discovered**), distinct **Checkpoints** (`Get-VMSnapshot` count) and **AVHDX files** (differencing layers = Checkpoints × Disks) columns, an **Oldest ckpt age** shown in **both hours and days** — and (v0.2.15) each VM name is an **anchor link** that jumps to that VM's detail card; a **Discovered high-risk VMs** section; **per-VM detailed information** (including a per-VM **Checkpoints** table whose **Age** column shows each checkpoint's age in **hours and days**, a per-VM **Orphaned .avhdx files** table — name, size, created + last-write timestamps, per-orphan **class** and **Likely / action** read, full path — a **Historic event correlation** section when the VM has orphans, and, for HOLD STATE VMs, a copy/paste **Support Case summary**); a **Cluster storage health** section; and (v0.2.16) an **Appendix - Knowledge and Information** section whose two reference blocks are **collapsed by default** behind a clear **&#9654; Show / &#9660; Hide** button - a **Diagnostic event IDs - severity classification** table (how the tool grades each ID / HRESULT into the HOLD STATE / INVESTIGATE / low-signal / informational tiers) and the anonymised **technical background** explaining the fork-commit signature and the exact Event IDs / HRESULTs that indicate it. The Microsoft Learn troubleshooting reference sits at the top of the Appendix (always visible).
+By default the run produces a single **self-contained HTML fleet report** (`VMCheckpointAudit-<Cluster>-<yyyy-MM-dd>.html`) — dark-themed, no external assets, safe to email or open on any device with a browser. The header states the cluster, module version, and (from v0.2.14) a run summary line: **`Processed <N> VMs, across <M> cluster nodes, in hh:mm:ss`** — the end-to-end wall-clock time to audit the fleet and render the report. Its summary starts with a full-width **VM(s) audited** card, followed on desktop by one seven-card metric row: **Hold state**, **Investigate**, **OK**, **Incomplete**, **Stale attached AVHDX layers**, **Stale snapshots**, and **Orphaned .avhdx** (the last card sits at the far right). The grid responsively reduces to four, two, then one column on narrower screens. The report also contains: a **Recommended next steps** list (see below); a **VM summary table** with a **VM Source** column (Input vs auto-**Discovered**), distinct **Checkpoints** (`Get-VMSnapshot` count) and **AVHDX files** (attached differencing layers, counted separately from named snapshots) columns, an **Oldest ckpt age** shown in **both hours and days** — and (v0.2.15) each VM name is an **anchor link** that jumps to that VM's detail card; a **Discovered high-risk VMs** section; **per-VM detailed information** (including a per-VM **Checkpoints** table whose **Age** column shows each checkpoint's age in **hours and days**, a per-VM **Orphaned .avhdx files** table — name, size, created + last-write timestamps, per-orphan **class** and **Likely / action** read, full path — a **Historic event correlation** section when the VM has orphans, and, for HOLD STATE VMs, a copy/paste **Support Case summary**); a **Cluster storage health** section; and (v0.2.16) an **Appendix - Knowledge and Information** section whose two reference blocks are **collapsed by default** behind a clear **&#9654; Show / &#9660; Hide** button - a **Diagnostic event IDs - severity classification** table (how the tool grades each ID / HRESULT into the HOLD STATE / INVESTIGATE / low-signal / informational tiers) and the anonymised **technical background** explaining the fork-commit signature and the exact Event IDs / HRESULTs that indicate it. The Microsoft Learn troubleshooting reference sits at the top of the Appendix (always visible).
 
 **Per-VM disk total (updated in v0.2.33):** each completed per-VM card shows **Total size of all disks** directly below **Attached disks**. The value sums the collected file sizes of every layer in each attached disk chain; it is not the disks' maximum provisioned virtual capacity.
 
@@ -416,7 +456,9 @@ When none of the above apply, a single **"No action required from this audit"** 
 
 When `-OutputPath` is used, a results **`.zip`** bundling the run folder's `.txt`, `.csv`, `.html`, telemetry `.json`, and any conditional `_debug_log_*.txt` artifact is also created (suppress with `-NoZip`), and the console prints guidance to **copy the zip to a device with a browser, unzip, and open the HTML**. The console itself is **quiet by default** (one-line verdict per VM); use `-Quiet:$false` for the full report on screen.
 
-## Output files (only with `-OutputPath`)
+<a id="output-files-only-with--outputpath"></a>
+
+## Output files
 
 `-OutputPath` is an **optional base folder**. If omitted, no run folder is created, although the default HTML report is still written to the current directory unless `-NoHtml` is supplied. When provided, each run creates a timestamped **sub-folder** inside it, and one set of files is written **per VM** in that sub-folder:
 
@@ -601,7 +643,7 @@ Applying the v0.2.23 schedule to the earlier component timings modeled opportuni
 
 ## Historical standalone release notes
 
-The following notes describe the standalone module's 0.2.x development history before the functionality moved into `AzStackHci.DiagnosticSettings`. For current releases and installation, use the [PowerShell Gallery package](https://www.powershellgallery.com/packages/AzStackHci.DiagnosticSettings/0.6.9).
+The following notes describe the standalone module's 0.2.x development history before the functionality moved into `AzStackHci.DiagnosticSettings`. For current releases and installation, use the [PowerShell Gallery package](https://www.powershellgallery.com/packages/AzStackHci.DiagnosticSettings/0.7.4).
 
 ### Version 0.2.33
 
